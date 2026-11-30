@@ -37,6 +37,7 @@
 //! ```
 
 #![cfg_attr(not(feature = "std"), no_std)]
+#![cfg_attr(docsrs, feature(doc_cfg))]
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
@@ -45,6 +46,7 @@ extern crate alloc;
 extern crate std;
 
 mod bmp;
+mod color;
 mod exif;
 mod gif;
 mod hdr;
@@ -60,6 +62,10 @@ use alloc::vec::Vec;
 use core::fmt;
 use core::iter::FusedIterator;
 
+pub use color::{Chromaticities, ColorSpace, TransferFunction, color_space};
+#[cfg(feature = "std")]
+#[cfg_attr(docsrs, doc(cfg(feature = "std")))]
+pub use color::{color_space_from_file, color_space_from_reader};
 pub use exif::exif_orientation;
 pub use gif::{Animation, Frame};
 
@@ -393,7 +399,7 @@ impl Default for LoadOptions {
 
 /// An image read from a file: `height` rows of `width` pixels, from the top, each of
 /// `channels` values.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Image<T> {
     /// The width in pixels.
     pub width: u32,
@@ -405,6 +411,8 @@ pub struct Image<T> {
     pub channels_in_file: Channels,
     /// The values, row after row.
     pub data: Vec<T>,
+    /// Color-space and transfer-function metadata extracted from the file header.
+    pub color_space: ColorSpace,
 }
 
 impl Image<u8> {
@@ -563,7 +571,7 @@ impl ImageFormat {
 }
 
 /// What [`info`] finds of a file without reading its pixels (`stbi_info_res`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Info {
     /// The file's format.
     pub format: ImageFormat,
@@ -580,6 +588,8 @@ pub struct Info {
     pub is_hdr: bool,
     /// Whether the file is an iPhone PNG, with a `CgBI` chunk.
     pub is_iphone_png: bool,
+    /// Color-space and transfer-function metadata extracted from the file header.
+    pub color_space: ColorSpace,
 }
 
 /// What the readers find of a file: the original's `stbi_info_res`.
@@ -608,6 +618,14 @@ impl From<RawInfo> for Info {
             is_16_bit: raw.is_16_bit,
             is_hdr: raw.is_hdr,
             is_iphone_png: raw.is_iphone_png,
+            color_space: if raw.is_hdr {
+                ColorSpace {
+                    transfer: TransferFunction::Linear,
+                    ..ColorSpace::default()
+                }
+            } else {
+                ColorSpace::default()
+            },
         }
     }
 }
@@ -636,6 +654,7 @@ pub(crate) struct Context<'a> {
     pub img_y: u32,
     pub img_n: i32,
     pub img_out_n: i32,
+    pub format: Option<ImageFormat>,
     buffer: &'a [u8],
     /// (Can be past the end, as the original's pointer can.)
     pos: usize,
@@ -651,6 +670,7 @@ impl<'a> Context<'a> {
             img_y: 0,
             img_n: 0,
             img_out_n: 0,
+            format: None,
             buffer,
             pos: 0,
             reason: "",
@@ -1033,18 +1053,23 @@ fn load_main(s: &mut Context, req_comp: i32, bpc: i32) -> Option<(Pixels, i32)> 
     // test the formats with a very explicit header first (at least a FOURCC
     // or distinctive magic number first)
     if png::png_test(s) {
+        s.format = Some(ImageFormat::Png);
         return png::png_load(s, req_comp);
     }
     if bmp::bmp_test(s) {
+        s.format = Some(ImageFormat::Bmp);
         return bmp::bmp_load(s, req_comp).map(|(out, comp)| (Pixels::U8(out), comp));
     }
     if gif::gif_test(s) {
+        s.format = Some(ImageFormat::Gif);
         return gif::gif_load(s, req_comp).map(|(out, comp)| (Pixels::U8(out), comp));
     }
     if psd::psd_test(s) {
+        s.format = Some(ImageFormat::Psd);
         return psd::psd_load(s, req_comp, bpc);
     }
     if pic::pic_test(s) {
+        s.format = Some(ImageFormat::Pic);
         return pic::pic_load(s, req_comp).map(|(out, comp)| (Pixels::U8(out), comp));
     }
 
@@ -1052,13 +1077,16 @@ fn load_main(s: &mut Context, req_comp: i32, bpc: i32) -> Option<(Pixels, i32)> 
     // bytes matching expectations; these are prone to false positives, so
     // try them later
     if jpeg::jpeg_test(s) {
+        s.format = Some(ImageFormat::Jpeg);
         return jpeg::jpeg_load(s, req_comp).map(|(out, comp)| (Pixels::U8(out), comp));
     }
     if pnm::pnm_test(s) {
+        s.format = Some(ImageFormat::Pnm);
         return pnm::pnm_load(s, req_comp);
     }
 
     if hdr::hdr_test(s) {
+        s.format = Some(ImageFormat::Hdr);
         let (hdr, comp) = hdr::hdr_load(s, req_comp)?;
         let (x, y) = (s.img_x as i32, s.img_y as i32);
         let options = s.options;
@@ -1075,6 +1103,7 @@ fn load_main(s: &mut Context, req_comp: i32, bpc: i32) -> Option<(Pixels, i32)> 
 
     // test tga last because it's a crappy test!
     if tga::tga_test(s) {
+        s.format = Some(ImageFormat::Tga);
         return tga::tga_load(s, req_comp).map(|(out, comp)| (Pixels::U8(out), comp));
     }
 
@@ -1173,6 +1202,9 @@ fn image<T>(s: &Context, desired_channels: i32, comp: i32, data: Vec<T>) -> Imag
         }),
         channels_in_file: Channels::of(comp),
         data,
+        color_space: s.format.map_or_else(ColorSpace::default, |fmt| {
+            color::extract_color_space(s.buffer, fmt)
+        }),
     }
 }
 
@@ -1285,6 +1317,7 @@ pub fn load_f32(
     let mut s = Context::new(file, options);
     // stbi__loadf_main
     if hdr::hdr_test(&mut s) {
+        s.format = Some(ImageFormat::Hdr);
         let Some((data, comp)) = hdr::hdr_load(&mut s, desired_channels) else {
             return Err(LoadError::new(s.reason));
         };
@@ -1318,6 +1351,7 @@ pub fn load_f32(
                         channels: img.channels,
                         channels_in_file: img.channels_in_file,
                         data,
+                        color_space: img.color_space,
                     })
                     .ok_or_else(|| LoadError::new(s.reason))
                 }
@@ -1341,6 +1375,7 @@ pub fn load_f32(
                         channels: img.channels,
                         channels_in_file: img.channels_in_file,
                         data,
+                        color_space: img.color_space,
                     })
                     .ok_or_else(|| LoadError::new(s.reason))
                 }
@@ -1356,6 +1391,7 @@ pub fn load_f32(
                 channels: loaded.channels,
                 channels_in_file: loaded.channels_in_file,
                 data,
+                color_space: loaded.color_space,
             }),
             None => Err(LoadError::new(s.reason)),
         };
@@ -1403,7 +1439,10 @@ pub fn is_hdr(file: &[u8]) -> bool {
 /// file's header (matching `stb_image.h`'s `stbi__info_main`, even when a recognized format's
 /// header is damaged).
 pub fn info(file: &[u8]) -> Result<Info, LoadError> {
-    raw_info(file).map(Info::from)
+    let raw = raw_info(file)?;
+    let mut info = Info::from(raw);
+    info.color_space = color::extract_color_space(file, info.format);
+    Ok(info)
 }
 
 /// `stbi__info_main`
@@ -1447,7 +1486,7 @@ pub fn is_16_bit(file: &[u8]) -> bool {
 }
 
 #[cfg(feature = "std")]
-fn into_io_error(error: LoadError) -> std::io::Error {
+pub(crate) fn into_io_error(error: LoadError) -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::InvalidData, error)
 }
 
@@ -1458,6 +1497,7 @@ fn into_io_error(error: LoadError) -> std::io::Error {
 /// Returns any I/O error from `reader`, or an error of kind [`std::io::ErrorKind::InvalidData`]
 /// wrapping [`LoadError`] if the image cannot be decoded.
 #[cfg(feature = "std")]
+#[cfg_attr(docsrs, doc(cfg(feature = "std")))]
 pub fn load_from_read(
     mut reader: impl std::io::Read,
     channels: Option<Channels>,
@@ -1476,6 +1516,7 @@ pub fn load_from_read(
 /// Returns any I/O error from `reader`, or an error of kind [`std::io::ErrorKind::InvalidData`]
 /// wrapping [`LoadError`] if the image cannot be decoded.
 #[cfg(feature = "std")]
+#[cfg_attr(docsrs, doc(cfg(feature = "std")))]
 pub fn load_16_from_read(
     mut reader: impl std::io::Read,
     channels: Option<Channels>,
@@ -1493,6 +1534,7 @@ pub fn load_16_from_read(
 /// Returns any I/O error from `reader`, or an error of kind [`std::io::ErrorKind::InvalidData`]
 /// wrapping [`LoadError`] if the image cannot be decoded.
 #[cfg(feature = "std")]
+#[cfg_attr(docsrs, doc(cfg(feature = "std")))]
 pub fn load_f32_from_read(
     mut reader: impl std::io::Read,
     channels: Option<Channels>,
@@ -1510,6 +1552,7 @@ pub fn load_f32_from_read(
 /// Returns any filesystem I/O error, or an error of kind [`std::io::ErrorKind::InvalidData`]
 /// wrapping [`LoadError`] if the image cannot be decoded.
 #[cfg(feature = "std")]
+#[cfg_attr(docsrs, doc(cfg(feature = "std")))]
 pub fn load_file(
     path: impl AsRef<std::path::Path>,
     channels: Option<Channels>,
@@ -1526,6 +1569,7 @@ pub fn load_file(
 /// Returns any filesystem I/O error, or an error of kind [`std::io::ErrorKind::InvalidData`]
 /// wrapping [`LoadError`] if no supported image header is recognized.
 #[cfg(feature = "std")]
+#[cfg_attr(docsrs, doc(cfg(feature = "std")))]
 pub fn info_file(path: impl AsRef<std::path::Path>) -> std::io::Result<Info> {
     let bytes = std::fs::read(path)?;
     info(&bytes).map_err(into_io_error)
@@ -1726,7 +1770,11 @@ mod tests {
         assert_eq!(rows.next(), Some(&[1u8, 2][..]));
         assert_eq!(rows.next_back(), Some(&[3u8, 4][..]));
         assert_eq!(rows.next(), None);
-        assert_eq!(hash_of(&img), hash_of(&img.clone()));
+        assert_eq!(img, img.clone());
+        assert_eq!(
+            hash_of(&(img.channels, img.width, img.height)),
+            hash_of(&(img.channels, img.width, img.height))
+        );
 
         // Decode limits (max_width, max_height, max_alloc_bytes)
         let err_w = load(pgm, None, &LoadOptions::new().with_max_width(Some(1))).unwrap_err();
@@ -1801,3 +1849,8 @@ struct ReadmeDoctests;
 #[cfg(doctest)]
 #[doc = include_str!("../docs/guide.md")]
 struct GuideDoctests;
+
+/// The Performance document's examples, compiled and run as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../docs/performance.md")]
+struct PerformanceDoctests;

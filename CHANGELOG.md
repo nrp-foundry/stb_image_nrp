@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.0
+
+- **Colour-space metadata.** Added `color_space` (with `color_space_from_reader` and
+  `color_space_from_file`), `Info::color_space` and `Image::color_space`, reading PNG `sRGB`,
+  `gAMA`, `cHRM` and `iCCP` chunks, JPEG EXIF and `ICC_PROFILE` segments, and HDR's linear
+  transfer without decoding pixels. Added the `inspect_color` example. Decoded pixels are
+  unchanged.
+
+- **`#![no_std]` targets checked in CI, and fuzzing.** CI now builds with default features
+  off for `thumbv7em-none-eabihf` and `wasm32-unknown-unknown`. Added `cargo fuzz` targets
+  (`fuzz/`) and a `fuzz_smoke` test, and docs.rs now builds with every feature.
+
+- The repository moved to <https://github.com/nrp-foundry/stb_image_nrp>.
+
 ## 0.3.0
 
 - **Softimage `.pic`, EXIF orientation, streaming readers and `fast-zlib`.** Ported
@@ -65,5 +79,5 @@
 
 ## 0.1.0
 
-- First release: the port of stb_image.h's readers, moved out of [rustbcx](https://github.com/OctoKeights/rustbcx), where
+- First release: the port of stb_image.h's readers, moved out of [rustbcx](https://github.com/nrp-foundry/rustbcx), where
   it was `rustbcx::stb_image`.

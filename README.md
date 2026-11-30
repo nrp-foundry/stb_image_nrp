@@ -19,6 +19,10 @@ refuses, with the same reason, damaged files included.
 - **The same refusals.** A damaged file is read as the original reads it, or refused with
   the original's reason (categorised via `LoadError::kind` / `ErrorKind`).
 
+- **Rich header metadata.** Inspect format, dimensions, 16-bit/HDR flags, EXIF orientation
+  (`exif_orientation`), and color-space / transfer-function / chromaticity / ICC-profile
+  metadata (`color_space`, `Info::color_space`, `Image::color_space`) without decoding pixels.
+
 - **`#![no_std]` ready.** Zero dependencies by default (`std` enabled by default for
   `std::io::Read` and file-path helpers; disable default features for `no_std` + `alloc`).
   Enable the optional `fast-zlib` feature to accelerate valid PNG `IDAT` decompression with
@@ -30,19 +34,22 @@ refuses, with the same reason, damaged files included.
 
 ```toml
 [dependencies]
-stb_image_nrp = "0.3"
+stb_image_nrp = "0.4"
 ```
 
 ## Quick start
 
 ```rust
-use stb_image_nrp::{Channels, ImageFormat, LoadOptions, info, load};
+use stb_image_nrp::{
+    Channels, ImageFormat, LoadOptions, TransferFunction, color_space, info, load,
+};
 
 // A PPM file of 2 by 1 pixels: one red, one blue.
 let file = b"P6\n2 1\n255\n\xff\x00\x00\x00\x00\xff";
 
-let info = info(file).unwrap();
-assert_eq!((info.format, info.width, info.height), (ImageFormat::Pnm, 2, 1));
+let header = info(file).unwrap();
+assert_eq!((header.format, header.width, header.height), (ImageFormat::Pnm, 2, 1));
+assert_eq!(color_space(file).unwrap().transfer, TransferFunction::Unknown);
 
 // Read as RGBA (None keeps the file's channels).
 let image = load(file, Some(Channels::Rgba), &LoadOptions::default()).unwrap();
@@ -58,20 +65,22 @@ assert!(load(&file[..12], None, &LoadOptions::default()).is_err());
 
 | Format | What is read |
 |---|---|
-| PNG | 1 to 16 bits a channel, grey, colour and palette, with and without alpha and interlacing |
+| PNG | 1 to 16 bits a channel, grey, colour and palette, with and without alpha and interlacing (`sRGB`, `gAMA`, `cHRM`, `iCCP`, `eXIf` metadata) |
 | BMP | 1, 4, 8, 16, 24 and 32 bits a pixel, without run-length encoding |
-| JPEG | Baseline and progressive, 8 bits a channel |
+| JPEG | Baseline and progressive, 8 bits a channel (`APP1` EXIF orientation & `ColorSpace`, `APP2` `ICC_PROFILE` metadata) |
 | GIF | Every frame with its delay, or the first |
 | TGA | Grey, colour and palette, 8 to 32 bits a pixel, with and without run-length encoding |
 | PSD | The merged image of an RGB file, 8 or 16 bits a channel, raw or run-length encoded |
 | PNM | PGM and PPM, binary and text, 8 or 16 bits a channel |
-| HDR | Radiance RGBE files, flat or run-length encoded |
+| HDR | Radiance RGBE files, flat or run-length encoded (`TransferFunction::Linear`) |
 | PIC | Softimage PIC files, 8 bits a channel, uncompressed or run-length encoded |
 
 Files are read from slices (and, with the default `std` feature, from `std::io::Read` streams
-or file paths). EXIF orientation (`1..=8`) can be inspected with `exif_orientation` or
-applied automatically via `LoadOptions::with_apply_exif_orientation`. The PNG reader's zlib
-decoder is available on its own, as the `zlib` module.
+or file paths). Color-space and transfer-function metadata can be queried standalone via
+`color_space` (`color_space_from_reader`, `color_space_from_file`) or read directly from
+`Info::color_space` and `Image::color_space`. EXIF orientation (`1..=8`) can be inspected with
+`exif_orientation` or applied automatically via `LoadOptions::with_apply_exif_orientation`.
+The PNG reader's zlib decoder is available on its own, as the `zlib` module.
 
 ## Licence
 
