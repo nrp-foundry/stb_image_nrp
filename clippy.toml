@@ -1,3 +1,3 @@
 # Proper names that clippy's doc_markdown lint would otherwise take for code to put in
 # backticks; ".." keeps clippy's own list.
-doc-valid-idents = ["CbCr", "YCbCr", ".."]
+doc-valid-idents = ["CbCr", "YCbCr", "sRGB", ".."]

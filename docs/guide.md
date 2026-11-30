@@ -7,6 +7,7 @@
 - [Reading images](#reading-images)
 - [Channels](#channels)
 - [Options and limits](#options-and-limits)
+- [Color-space metadata](#color-space-metadata)
 - [EXIF orientation](#exif-orientation)
 - [Animated GIFs](#animated-gifs)
 - [Information without pixels](#information-without-pixels)
@@ -32,8 +33,8 @@ With the default `std` feature enabled, `load_from_read`, `load_16_from_read`, a
 from a filesystem path.
 
 Each returns an `Image`: its `width` and `height`, the `channels` of its `data`, the
-`channels_in_file`, and the values row by row from the top (`as_bytes` on `Image<u8>`, plus
-`row`, `rows`, and `pixel`).
+`channels_in_file`, its `color_space` (`ColorSpace`), and the values row by row from the top
+(`as_bytes` on `Image<u8>`, plus `row`, `rows`, and `pixel`).
 
 ```rust
 use stb_image_nrp::{Channels, LoadOptions, load_f32};
@@ -68,6 +69,30 @@ and post-processing flags (all configurable via `LoadOptions::new().with_*` buil
 | `preserve_16bit_in_f32` | `false` | Linearise 16-bit PNG, PSD, and PNM files directly from `0..=65535` in `load_f32` |
 | `apply_exif_orientation` | `false` | Apply JPEG `APP1` / PNG `eXIf` orientation (`1..=8`) before returning |
 
+## Color-space metadata
+
+`color_space(bytes)` (plus `color_space_from_reader` and `color_space_from_file` under `std`)
+extracts `ColorSpace` metadata from image headers without decoding pixels. The same
+`ColorSpace` value is also populated on `Info::color_space` and `Image::color_space`:
+
+- **PNG**: `sRGB` (`TransferFunction::Srgb` and `srgb_intent: Some(0..=3)`), `gAMA`
+  (`100_000` -> `TransferFunction::Linear`, otherwise `TransferFunction::Gamma(raw / 100_000.0)`
+  when `sRGB` is absent), `cHRM` (`Chromaticities` CIE 1931 `(x, y)` white point and RGB
+  primaries), and `iCCP` (`has_icc_profile = true`).
+- **JPEG**: `APP1` EXIF `0xA001` (`ColorSpace = 1` -> `TransferFunction::Srgb`) and `APP2`
+  `ICC_PROFILE\0` (`has_icc_profile = true`).
+- **Radiance `.hdr`**: `TransferFunction::Linear` (`ColorSpace::is_linear() == true`).
+
+```rust
+use stb_image_nrp::{TransferFunction, color_space};
+
+let hdr = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 1\n\x80\x80\x80\x80";
+let cs = color_space(hdr).unwrap();
+assert_eq!(cs.transfer, TransferFunction::Linear);
+assert!(cs.is_linear());
+assert!(!cs.is_srgb());
+```
+
 ## EXIF orientation
 
 `exif_orientation(bytes)` extracts the EXIF `Orientation` tag (`1..=8`) from JPEG `APP1` or
@@ -91,9 +116,10 @@ assert_eq!(animation.frames[0].data.len(), 4); // one RGBA pixel
 
 ## Information without pixels
 
-`info` reads only as far as the header: the `ImageFormat`, size and channels, and whether
-the file has 16 bits a channel, is HDR, or is an iPhone PNG. `is_16_bit` and `is_hdr` answer
-those questions alone.
+`info` reads only as far as the header: the `ImageFormat`, size, channels, `color_space`, and
+whether the file has 16 bits a channel, is HDR, or is an iPhone PNG. `is_16_bit`, `is_hdr`,
+`color_space`, and `exif_orientation` answer individual header queries without decoding pixel
+data.
 
 ## Errors
 
@@ -108,8 +134,9 @@ a reason, `reason` is empty, or the one an earlier step of the same call set. Ma
 ## Cargo features
 
 - `std` *(enabled by default)*: enables `load_from_read`, `load_16_from_read`,
-  `load_f32_from_read`, `load_file`, `info_file`, and `std`'s `f64::powf`. Disable default
-  features for `#![no_std]` environments with `alloc`.
+  `load_f32_from_read`, `load_file`, `info_file`, `color_space_from_reader`,
+  `color_space_from_file`, and `std`'s `f64::powf`. Disable default features for `#![no_std]`
+  environments with `alloc`.
 - `fast-zlib`: uses `libdeflate_nrp` to decompress valid RFC 1950 PNG `IDAT` streams at high
   speed, falling back automatically to the built-in `stb_image` zlib decoder on iPhone
   (`CgBI`) or damaged streams.

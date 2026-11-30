@@ -353,6 +353,7 @@ mod tests {
             channels: Channels::Grey,
             channels_in_file: Channels::Grey,
             data: vec![1u8, 2, 3, 4, 5, 6],
+            color_space: crate::ColorSpace::default(),
         };
 
         let oriented = |o: u8| {

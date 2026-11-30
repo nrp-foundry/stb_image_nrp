@@ -1,0 +1,29 @@
+[package]
+name = "stb_image_nrp-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+stb_image_nrp = { path = "..", features = ["fast-zlib"] }
+stb_image_write_nrp = "0.3.0"
+
+[workspace]
+
+[[bin]]
+name = "load_any"
+path = "fuzz_targets/load_any.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "roundtrip_png"
+path = "fuzz_targets/roundtrip_png.rs"
+test = false
+doc = false
+bench = false
